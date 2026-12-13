@@ -24,6 +24,9 @@ from lab import log, scores, dev
 ITERS = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
 BUDGETS = [10, 100]
 RUNS = [("DG-f0", 0), ("DG-f1", 0), ("DG-f2", 0), ("LD-all", 0), ("LD-all", 1), ("LD-all", 2)]
+# v2: two more matched runs per comparison (5 in total), appended to finetune.jsonl.
+if os.environ.get("RUNS") == "extra":
+    RUNS = [("DG-f3", 0), ("DG-f4", 0), ("LD-all", 3), ("LD-all", 4)]
 if os.environ.get("SMOKE") == "1":
     BUDGETS, RUNS = [10], [("DG-f0", 0)]
 tf = transforms.Compose([transforms.Resize((IMG, IMG), interpolation=transforms.InterpolationMode.BILINEAR),

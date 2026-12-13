@@ -19,8 +19,13 @@ four backbones, a DeepLabV3 fine-tuning baseline and urban–rural transfer.
 | `finetune.py` | DeepLabV3-ResNet50 fine-tuning baseline → `outputs/finetune.jsonl` |
 | `analyze_final.py` | Tables (`outputs/final_tables.md`) and figures (`outputs/figures_final/`) |
 | `robustness.py` | Fold-level tests, labelled patches per image, break-even cost → `outputs/robustness.md` |
+| `run_v2_sampling.py` | v2: label placement at a fixed label count (1–1000 labels per image) and label-free diverse vs random points → `outputs/v2_sampling.jsonl` |
+| `analyze_v2.py` | v2 tables, tests, annotation-time model (assumed times), fine-tuning with all matched runs → `outputs/v2_tables.md`, `outputs/v2_summary.json`, `outputs/figures_v2/` |
+| `pilot_timing.py` | Annotation-timing pilot: you label single pixels on study images (1, 3, 10 or 30 per image) while the tool times you → `outputs/timing_pilot/` |
+| `analyze_pilot.py` | Measured seconds per label and per image (regression, bootstrap CIs), agreement with reference masks, time model rerun with measured times → `outputs/pilot_tables.md`, `outputs/pilot_summary.json` |
 | `run_experiments.py`, `analyze.py` | Earlier pilot run (`outputs/pilot/`), superseded by the files above |
 | `manuscript/` | Manuscript (.docx/.pdf), highlights, figures, graphical abstract and the scripts that build them |
+| `manuscript/build_v2.py` | Builds `v2_submission/` by editing a copy of the submitted manuscript with the v2 results |
 | `outputs/` | Splits, per-run results, confusion matrices and logs |
 
 Every number in the manuscript comes from the result files in `outputs/`.
@@ -41,6 +46,12 @@ too slow on the GPU and is not used in the paper.
    python finetune.py
    python analyze_final.py
    python robustness.py
+   RUNS=extra python finetune.py   # two more matched runs per comparison (v2)
+   python run_v2_sampling.py
+   python analyze_v2.py
+   python pilot_timing.py --dataset dg --annotator XX   # interactive, about 25 min
+   python pilot_timing.py --dataset ld --annotator XX
+   python analyze_pilot.py
    ```
 4. Build the manuscript:
 
