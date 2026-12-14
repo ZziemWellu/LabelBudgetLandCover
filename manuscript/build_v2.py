@@ -26,6 +26,20 @@ OUT = ROOT / "v2_submission"
 OUT.mkdir(exist_ok=True)
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 S = json.load(open(ROOT / "outputs" / "v2_summary.json", encoding="utf-8"))
+PI = json.load(open(ROOT / "outputs" / "pilot_summary.json", encoding="utf-8"))   # timing pilot + noise run
+pdg, pld = PI["datasets"]["dg"], PI["datasets"]["ld"]
+nz = PI["noise"]
+nz_rng = {d: (min(r["noisy_spread"] for r in nz[d]), max(r["noisy_spread"] for r in nz[d])) for d in nz}
+nz_drop = {d: (min(r["clean_spread"] - r["noisy_spread"] for r in nz[d]),
+               max(r["clean_spread"] - r["noisy_spread"] for r in nz[d])) for d in nz}
+nz_diff = {d: (min(r["diff"] for r in nz[d]), max(r["diff"] for r in nz[d])) for d in nz}
+nz_pmax = max(r["p_holm"] for d in nz for r in nz[d])
+nz_plat = (min(r["plateau"][-1] for d in nz for r in nz[d]), max(r["plateau"][-1] for d in nz for r in nz[d]))
+agr = (min(pdg["agreement"], pld["agreement"]), max(pdg["agreement"], pld["agreement"]))
+drop_all = (min(nz_drop["dg"][0], nz_drop["ld"][0]), max(nz_drop["dg"][1], nz_drop["ld"][1]))
+n_pilot = pdg["labels"] + pld["labels"]
+assert all(r["diff"] > 0 and r["p_holm"] < 0.05 for d in nz for r in nz[d]), "noise: spread no longer beats concentration"
+assert max(nz_rng["dg"][1], nz_rng["ld"][1]) < 20
 
 # ── number helpers ─────────────────────────────────────────────────────────
 f1 = lambda x: f"{x:.1f}"
@@ -218,10 +232,10 @@ set_text(paras()[0], TITLE)
 
 c_lo = lambda ds: f1(min(dd[ds])); c_hi = lambda ds: f1(max(dd[ds]))
 HL = [
-    f"At a fixed label count, packing labels into few images cost up to {max(dd[DG]):.0f} mIoU points.",
-    "Accuracy held up to 3–30 labels per image, then fell steeply.",
+    f"At fixed label counts, accuracy held to 3–30 labels/image, then fell up to {max(dd[DG]):.0f} points.",
     "In a time model, 3–30 labels per opened image gave the best map per annotator hour.",
-    f"Label-free diverse point selection gained at most {dv_hi:.1f} mIoU over random points.",
+    f"Pilot: an untrained annotator took ~3 s per label but matched the reference {agr[0]:.0f}–{agr[1]:.0f}%.",
+    f"With labels that noisy, spreading still won, but mIoU fell by {drop_all[0]:.0f}–{drop_all[1]:.0f} points.",
     ft_hl,
 ]
 assert all(len(h) <= 85 for h in HL), [len(h) for h in HL]
@@ -243,10 +257,10 @@ ABSTRACT = (
     f"{max(gain_sp.values()):.1f} points above the most spread placement that fitted the budget and "
     f"{gain_cc[0]:.1f}–{gain_cc[1]:.1f} above the most concentrated. Label-free k-means selection changed "
     f"accuracy by {sg(dv_lo)} to {sg(dv_hi)} points versus random points. With 100 fully annotated images "
-    "the probe reached 57.2% and 41.9% mIoU, about 89–91% of its full-pool accuracy, whereas cluster-then-label "
-    f"plateaued at 32–35%. {ft_abs} DINOv2 outperformed ResNet-50 features, and rural-to-urban transfer beat "
-    "urban-to-rural on LoveDA. Because annotation times were assumed, "
-    "the time model is a planning tool whose inputs should be measured for each workflow."
+    "the probe reached 57.2% and 41.9% mIoU, whereas cluster-then-label "
+    f"plateaued at 32–35%. {ft_abs} In a timing pilot, an untrained annotator needed about 3 s per label but "
+    f"agreed with the reference for only {agr[0]:.0f}–{agr[1]:.0f}% of points; with labels that noisy, spreading "
+    "still beat concentration, but mIoU fell below 20%."
 )
 assert len(ABSTRACT.split()) <= 250, len(ABSTRACT.split())
 set_text(find("Pixel-level reference data are costly to produce"), ABSTRACT)
@@ -263,7 +277,8 @@ set_text(find("• A controlled comparison of dense image annotation"),
          "only how many fall in each image (1 to 1000), separating the number of labels from their spread; a "
          "comparison of label-free diverse point selection with random points; and an annotation-time model that "
          "converts the measured accuracies into the best spread for a given number of annotator hours under a wide "
-         "range of assumed per-label and per-image times.")
+         "range of assumed per-label and per-image times, checked by a timing pilot that also measured annotator "
+         "agreement and was used to repeat the placement experiment under realistic label noise.")
 rep(find("• A robustness check across four frozen backbones"),
     "trained on the identical labelled images.", f"trained on the identical labelled images ({NRUN} matched runs per comparison).")
 rep(find("We frame the study around five research questions."),
@@ -302,8 +317,8 @@ M = [
           "differ only in how points are chosen, not in the candidate set or the label-noise model."),
     ("p", "Annotation-time model. Equal label counts need not take equal time: each new image must be opened, located "
           "and inspected before its first label is placed. We therefore model the time of a labelling campaign as "
-          "T = P·t_label + m·t_image, where m is the number of images opened. We did not measure annotation times, so "
-          "we varied the assumptions over a wide range: t_label ∈ {3, 6, 12} s and t_image ∈ {15, 60, 240} s, for "
+          "T = P·t_label + m·t_image, where m is the number of images opened. Our timing pilot (below) measured the "
+          "per-label time but not the per-image time, so we varied both assumptions over a wide range: t_label ∈ {3, 6, 12} s and t_image ∈ {15, 60, 240} s, for "
           "budgets of 0.5, 2 and 8 annotator hours. The lower ends of these ranges are of the order of the click and "
           "image-inspection times reported for natural images (Bearman et al., 2016); the upper ends allow for slower "
           "interpretation of VHR scenes. For each placement k, mean mIoU is interpolated linearly in log T between the "
@@ -313,6 +328,18 @@ M = [
           "labelling of individual locations; tracing polygons for dense annotation has different costs that it does "
           "not represent. Choosing the best of up to seven placements from noisy means is slightly optimistic, so we "
           "interpret the pattern across settings rather than single values."),
+    ("p", "Timing pilot and annotator noise. To check the per-label time and the assumption that labels agree with the "
+          "reference, one author, without prior training on the class definitions, labelled single pixels on 16 scored "
+          "images per dataset (after two practice images), drawn at random from the training pools. Each image asked "
+          "for 1, 3, 10 or 30 labels (four images each, in random order), so that regressing the time per image on its "
+          "number of labels separates a per-label from a per-image cost; 95% intervals come from 2000 bootstrap "
+          "resamples of images. A purpose-built interface (released with the code) showed the whole image with the "
+          "point circled and a zoomed native-resolution window with a crosshair; answers were given by clicking a class "
+          "or 'unsure', and paused time was excluded. Answers were compared with the reference masks at the same pixel. "
+          "We then repeated the placement experiment with every simulated label replaced by an answer drawn from the "
+          "measured confusion matrix, P(answer | reference class), estimated from the confident answers and "
+          "Laplace-smoothed (+1 per cell) because rare classes had few points; counts, placements, replicates, probe "
+          "and tests were unchanged."),
 ]
 cur = find("We also report the labelled ground area for dense budgets")
 for kind, text in M:
@@ -342,7 +369,8 @@ rep(find("We report means and standard deviations across replicates."),
 rep(find("All experiments ran on a single laptop"),
     "ran in 77 minutes.",
     "ran in 77 minutes. The label-placement experiment (660 probes, 990 evaluation records) ran in 5.7 hours, most "
-    "of it k-means for the diverse selection on the CPU.")
+    "of it k-means for the diverse selection on the CPU; its repetition with pilot-derived label noise (540 probes) "
+    "ran in 23 minutes.")
 
 # ── 5. results: new Section 5.3 with Table 5, Fig. 4 and Table 6 ─────────
 def tval(ds, P, k):
@@ -515,6 +543,33 @@ for tr_ in TBL_FT.findall(W + "tr")[1:]:
     for t, v in zip(tcs[2:], vals):
         set_text(t.find(W + "p"), v)
 
+# ── pilot results at the end of Section 5.3 ───────────────────────────────
+PILOT_P = (
+    f"In the timing pilot ({n_pilot} scored points), the median interval between successive labels was "
+    + (f"{pdg['gap_median']:.1f} s on both datasets" if f"{pdg['gap_median']:.1f}" == f"{pld['gap_median']:.1f}"
+       else f"{pdg['gap_median']:.1f} s on DeepGlobe and {pld['gap_median']:.1f} s on LoveDA")
+    + ", and the regression gave "
+    f"{pld['t_label']:.1f} s per label on LoveDA (95% interval {pld['t_label_ci'][0]:.1f}–{pld['t_label_ci'][1]:.1f}) "
+    f"and {pdg['t_label']:.1f} s on DeepGlobe ({pdg['t_label_ci'][0]:.1f}–{pdg['t_label_ci'][1]:.1f}), at the fast end "
+    f"of the assumed 3–12 s. The per-image intercept could not be distinguished from zero (DeepGlobe "
+    f"{sg(pdg['t_image'])} s, interval {sg(pdg['t_image_ci'][0])} to {sg(pdg['t_image_ci'][1])}; LoveDA "
+    f"{sg(pld['t_image'])} s, {sg(pld['t_image_ci'][0])} to {sg(pld['t_image_ci'][1])}) because the interface "
+    "displayed each image instantly; the pilot therefore does not measure the cost of finding and loading imagery, "
+    "and the per-image times in Table 6 remain assumptions. Agreement with the reference was low: "
+    f"{pdg['agreement']:.1f}% of confident answers on DeepGlobe and {pld['agreement']:.1f}% on LoveDA, with "
+    f"{pdg['unsure']:.1f}% and {pld['unsure']:.1f}% of points marked unsure. Most DeepGlobe disagreements were "
+    "reference agriculture labelled barren or rangeland, that is, dry or fallow fields; on LoveDA, background and "
+    "building points were most often labelled otherwise. With every simulated label corrupted at the measured rates, "
+    f"the most spread placement reached only {nz_rng['dg'][0]:.1f}–{nz_rng['dg'][1]:.1f}% mIoU on DeepGlobe and "
+    f"{nz_rng['ld'][0]:.1f}–{nz_rng['ld'][1]:.1f}% on LoveDA, {nz_drop['dg'][0]:.1f}–{nz_drop['dg'][1]:.1f} and "
+    f"{nz_drop['ld'][0]:.1f}–{nz_drop['ld'][1]:.1f} points below the same placement with reference labels. Spreading "
+    f"still beat concentration, by {nz_diff['dg'][0]:.1f}–{nz_diff['dg'][1]:.1f} points on DeepGlobe and "
+    f"{nz_diff['ld'][0]:.1f}–{nz_diff['ld'][1]:.1f} on LoveDA (all pHolm ≤ {nz_pmax:.2f}), and the plateau within 2 "
+    f"points of the best placement extended to {nz_plat[0]}–{nz_plat[1]} labels per image. Among spread placements, "
+    "label quality, not placement, dominated accuracy."
+)
+after(find("Best: the most accurate tested placement that fits the budget."), clone(T_BODY, PILOT_P))
+
 # ── 7. discussion and conclusions ─────────────────────────────────────────
 set_text(find("• Begin with frozen self-supervised features"),
          "• Begin with frozen self-supervised features and a linear probe as a computationally light baseline. " + ft_bullet)
@@ -525,8 +580,12 @@ set_text(b2, "• Spread labels over many images, but do not insist on one label
              "time, a few to a few tens of labels per image gave the best map per annotator hour under almost every set "
              "of assumed times we tested. Point sampling also resembles sample-based designs used in map accuracy "
              "assessment (Olofsson et al., 2014), but training and assessment samples must remain separate.")
-after(b2, clone(b2, "• Random point locations are a strong default: choosing points by label-free clustering of the "
+b3 = after(b2, clone(b2, "• Random point locations are a strong default: choosing points by label-free clustering of the "
                     "features changed accuracy by at most about one point."))
+after(b3, clone(b2, "• Train interpreters and check their labels before scaling up. In our pilot, an untrained interpreter "
+                    f"agreed with the reference for only {agr[0]:.0f}–{agr[1]:.0f}% of points, and maps trained on labels "
+                    f"that noisy lost {drop_all[0]:.0f}–{drop_all[1]:.0f} mIoU points, about as much as packing every label "
+                    "into a few images with accurate labels."))
 set_text(find("6.3. Why are points so efficient?"), "6.3. Why does spread matter, and how much?")
 set_text(find("Neighbouring patches in the same image can be highly redundant"),
          "Neighbouring patches in the same image are highly redundant: they share illumination, season, sensor geometry "
@@ -546,10 +605,23 @@ set_text(find("The observed accuracy pairs can be expressed as conditional break
          "the edge of the plateau, rather than one label in as many images as possible. This held across a sixteen-fold "
          "range of assumed per-image times and a four-fold range of per-label times, so the advice does not hinge on "
          "precise timings. The model's numbers do: the best spread and its accuracy depend on the local tool, imagery "
-         "and interpreter. A short timing study, for example two interpreters labelling ten complete images and 1000 "
-         "random points with times recorded, would fix the inputs for a given workflow. The model does not cover dense "
+         "and interpreter. Our pilot fixed only the per-label time, at about 3–6 s; a timing study in the production "
+         "tool, including finding and loading imagery and involving several interpreters, would fix the per-image "
+         "input for a given workflow. The model does not cover dense "
          "annotation by polygon tracing, whose cost per label is very different; comparing it with point labelling at "
          "equal time requires measured times for both.")
+_dtm = find("The time model turns this into planning advice.")
+after(_dtm, clone(_dtm,
+    "The pilot's main lesson concerns label quality. A single untrained interpreter agreed with the reference for "
+    f"about a third of points, and labels that noisy cost {drop_all[0]:.0f}–{drop_all[1]:.0f} mIoU points, about as "
+    "much as packing every label into a few images with accurate labels and far more than the differences among "
+    "spread placements. Part of the disagreement lies in the "
+    "references: DeepGlobe masks are drawn as coarse polygons, so a pixel inside an agriculture polygon may show bare "
+    "soil, and LoveDA's background class is heterogeneous. Either way, the interpreters who label training data and the "
+    "reference against which maps are judged must share class definitions, which is why good practice for reference "
+    "data stresses a documented labelling protocol and checks of interpreter consistency (Olofsson et al., 2014). "
+    "Placement still mattered under noisy labels, so the two pieces of advice combine: train and check interpreters, "
+    "then spread their labels."))
 rep(find("Several of our findings agree with earlier work"),
     "as is common in that literature (Ji et al., 2019; Hamilton et al., 2022).",
     "as is common in that literature (Ji et al., 2019; Hamilton et al., 2022). Diversity-based selection has helped "
@@ -559,10 +631,13 @@ rep(find("Several of our findings agree with earlier work"),
 lim = find("Several limitations bound these conclusions.")
 rep(lim, "(iv) Simulated points assume perfectly accurate annotators and do not model the different time costs of a "
          "point and a mask; we compare label counts and spatial distributions, not annotation hours or monetary costs.",
-    "(iv) Simulated labels assume perfectly accurate annotators. The annotation-time model uses assumed rather than "
-    "measured times, covers the labelling of individual locations but not polygon tracing, and selects the best of "
-    "several placements from noisy means; its qualitative pattern was stable across the assumed ranges, but its numbers "
-    "should be re-derived with locally measured times.")
+    "(iv) The main placement and time-model results simulate labels that agree with the reference masks. The pilot "
+    f"that tested this involved one author, without training, labelling {n_pilot} points; it showed much noisier "
+    "labels, but one interpreter cannot show how far training or a second opinion would reduce the noise, and the "
+    "smoothed confusion matrices rest on few points for rare classes. The per-image times of the time model remain "
+    "assumed, because the pilot interface displayed images instantly; the model covers point labelling but not "
+    "polygon tracing, and selects the best of several placements from noisy means, so its numbers should be "
+    "re-derived with locally measured times.")
 rep(lim, "and only three matched runs per comparison;", f"and only {NRUN} matched runs per comparison;")
 rep(lim, "which may improve all methods.",
     "which may improve all methods. (x) Only one label-free selection strategy (k-means on frozen features) was "
@@ -570,9 +645,9 @@ rep(lim, "which may improve all methods.",
 rep(find("Three extensions follow directly."),
     "Third, selecting points actively, rather than at random, and measuring real annotation times would turn the "
     "per-label comparison into a per-hour cost model.",
-    "Third, timing real interpreters for point and dense annotation of the same images would replace the assumed inputs "
-    "of the time model with measured ones, and would allow active selection with a model in the loop to be compared "
-    "with random points at equal annotator time.")
+    "Third, timing several trained interpreters for point and dense annotation of the same images in a production "
+    "tool would replace the assumed per-image times, measure how far training reduces label noise, and allow active "
+    "selection with a model in the loop to be compared with random points at equal annotator time.")
 set_text(find("We evaluated label budgets for land-cover mapping"),
          "We separated how many land-cover labels are collected from where they are placed, using frozen DINOv2 "
          "features and repeated experiments on DeepGlobe and LoveDA. At a fixed number of labels, accuracy changed "
@@ -583,10 +658,13 @@ set_text(find("We evaluated label budgets for land-cover mapping"),
          "at most about one point relative to random points. Across dense budgets, a linear probe reached 57.2% and "
          "41.9% mIoU with 100 labelled images and 64.1% and 45.9% with the full pools, while cluster-then-label "
          f"plateaued at approximately 32–35%. {ft_concl} Rural-to-urban transfer was stronger than urban-to-rural "
-         "transfer within LoveDA. All results come from two Asian benchmarks and assumed annotation times. For "
-         "applications in agricultural monitoring, ecosystem management, urban planning and disaster-risk reduction, "
-         "the practical implication is to start from frozen features and labels spread over many images with several "
-         "labels each, and to time local annotation before fixing a campaign design.")
+         "transfer within LoveDA. In a timing pilot, point labels took about 3 s each, but an untrained interpreter "
+         f"agreed with the reference for only {agr[0]:.0f}–{agr[1]:.0f}% of points; with labels that noisy, spreading "
+         f"still helped, but maps lost {drop_all[0]:.0f}–{drop_all[1]:.0f} points. All results come from two Asian "
+         "benchmarks, and per-image annotation times were assumed. For applications in agricultural monitoring, "
+         "ecosystem management, urban planning and disaster-risk reduction, the practical implication is to start "
+         "from frozen features, train and check interpreters, spread their labels over many images with several "
+         "labels each, and time local annotation before fixing a campaign design.")
 
 # AI declaration: DRAFT for the authors and Prof. Mensah to confirm before submission.
 set_text(find("During the preparation of this work the authors used"),

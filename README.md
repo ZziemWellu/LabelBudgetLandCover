@@ -22,7 +22,8 @@ four backbones, a DeepLabV3 fine-tuning baseline and urban–rural transfer.
 | `run_v2_sampling.py` | v2: label placement at a fixed label count (1–1000 labels per image) and label-free diverse vs random points → `outputs/v2_sampling.jsonl` |
 | `analyze_v2.py` | v2 tables, tests, annotation-time model (assumed times), fine-tuning with all matched runs → `outputs/v2_tables.md`, `outputs/v2_summary.json`, `outputs/figures_v2/` |
 | `pilot_timing.py` | Annotation-timing pilot: you label single pixels on study images (1, 3, 10 or 30 per image) while the tool times you → `outputs/timing_pilot/` |
-| `analyze_pilot.py` | Measured seconds per label and per image (regression, bootstrap CIs), agreement with reference masks, time model rerun with measured times → `outputs/pilot_tables.md`, `outputs/pilot_summary.json` |
+| `run_v2_noise.py` | Repeats the label-placement arms with every label corrupted by the pilot's measured annotator confusion → `outputs/v2_noise.jsonl` |
+| `analyze_pilot.py` | Measured seconds per label and per image (regression, bootstrap CIs), agreement with reference masks, placement under the measured label noise → `outputs/pilot_tables.md`, `outputs/pilot_summary.json` |
 | `run_experiments.py`, `analyze.py` | Earlier pilot run (`outputs/pilot/`), superseded by the files above |
 | `manuscript/` | Manuscript (.docx/.pdf), highlights, figures, graphical abstract and the scripts that build them |
 | `manuscript/build_v2.py` | Builds `v2_submission/` by editing a copy of the submitted manuscript with the v2 results |
@@ -51,6 +52,7 @@ too slow on the GPU and is not used in the paper.
    python analyze_v2.py
    python pilot_timing.py --dataset dg --annotator XX   # interactive, about 25 min
    python pilot_timing.py --dataset ld --annotator XX
+   python run_v2_noise.py
    python analyze_pilot.py
    ```
 4. Build the manuscript:

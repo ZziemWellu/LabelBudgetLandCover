@@ -10,7 +10,7 @@ Run (one dataset per session, about 25-30 minutes each):
     python -X utf8 pilot_timing.py --dataset dg --annotator EW
     python -X utf8 pilot_timing.py --dataset ld --annotator EW
 
-Keys: number keys = class, x = unsure, p = pause/resume, q = save and quit.
+Answer with a number key or by clicking a colour box; x (or the grey box) = unsure, p = pause/resume, q = save and quit.
 Quitting is safe: run the same command again to continue where you stopped.
 The time between showing an image and your last label on it is recorded;
 time spent paused is excluded. Writes outputs/timing_pilot/pilot_<dataset>_<annotator>.jsonl.
@@ -23,6 +23,8 @@ import matplotlib
 if os.environ.get("PILOT_HEADLESS") == "1":
     matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+for _k in [k for k in plt.rcParams if k.startswith("keymap.")]:
+    plt.rcParams[_k] = []      # our keys (numbers, x, p, q) must not trigger matplotlib's own shortcuts
 from matplotlib.patches import Rectangle
 from common import IMG, IGNORE, DG_CLASSES, LD_CLASSES, list_items, decode_mask
 
@@ -74,13 +76,19 @@ class Pilot:
         self.ax = self.fig.add_axes([0.02, 0.12, 0.55, 0.80])
         self.az = self.fig.add_axes([0.60, 0.30, 0.38, 0.62])
         self.fig.canvas.mpl_connect("key_press_event", self.on_key)
+        self.fig.canvas.mpl_connect("button_press_event", self.on_click)
         self.status = self.fig.text(0.02, 0.95, "", fontsize=12)
-        legend = "   ".join(f"{i + 1} = {c}" for i, c in enumerate(self.classes)) + "   x = unsure   p = pause   q = quit"
+        legend = ("Press a number key or click a box.   " + "   ".join(f"{i + 1} = {c}" for i, c in enumerate(self.classes))
+                  + "   x = unsure   p = pause   q = quit")
         self.fig.text(0.02, 0.04, legend, fontsize=11)
-        for i, c in enumerate(self.classes):
-            self.fig.patches.append(Rectangle((0.60 + 0.055 * i, 0.20), 0.045, 0.05, transform=self.fig.transFigure,
-                                              facecolor=COLORS[ds][i], edgecolor="k"))
-            self.fig.text(0.60 + 0.055 * i + 0.0225, 0.17, f"{i + 1}\n{c}", ha="center", va="top", fontsize=9)
+        self.boxes = []            # (x0, x1, choice) in figure fractions; clicking a box = pressing its key
+        for i, c in enumerate(self.classes + ["Unsure"]):
+            x0 = 0.60 + 0.049 * i
+            col, choice, key = (COLORS[ds][i], i, str(i + 1)) if c != "Unsure" else ("#808080", -1, "x")
+            self.fig.patches.append(Rectangle((x0, 0.20), 0.042, 0.05, transform=self.fig.transFigure,
+                                              facecolor=col, edgecolor="k"))
+            self.fig.text(x0 + 0.021, 0.17, f"{key}\n{c}", ha="center", va="top", fontsize=9)
+            self.boxes.append((x0, x0 + 0.042, choice))
         self.paused, self.finished = False, False
         self.next_image()
 
@@ -140,16 +148,24 @@ class Pilot:
         if self.paused:
             return
         if ev.key == "x":
-            choice = -1
+            self.choose(-1, "key")
         elif ev.key.isdigit() and 1 <= int(ev.key) <= len(self.classes):
-            choice = int(ev.key) - 1
-        else:
+            self.choose(int(ev.key) - 1, "key")
+
+    def on_click(self, ev):
+        if self.finished or self.paused:
             return
+        fx, fy = self.fig.transFigure.inverted().transform((ev.x, ev.y))
+        for x0, x1, choice in self.boxes:
+            if x0 <= fx <= x1 and 0.20 <= fy <= 0.25:
+                self.choose(choice, "click")
+
+    def choose(self, choice, how):
         t = self.now()
         self.write(dict(type="label", ds=self.ds, annotator=self.ann, trial=self.t["trial"], attempt=self.attempt,
                         practice=self.t["practice"], n=self.t["n"], k=self.k, t=round(t, 4), dt=round(t - self.last, 4),
                         choice=choice, ref=self.t["ref"][self.k], point=self.t["points"][self.k], domain=self.t["domain"],
-                        image=Path(self.t["image"]).name))
+                        image=Path(self.t["image"]).name, input=how))
         self.last, self.k = t, self.k + 1
         if self.k < self.t["n"]:
             self.draw_point(); self.fig.canvas.draw_idle()

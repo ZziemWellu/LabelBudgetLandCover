@@ -1,11 +1,12 @@
-"""Measured annotation times from the timing pilot, and the time model rerun with them.
+"""Measured annotation times and label agreement from the timing pilot, and placement under that noise.
 
 For each dataset: time per image = t_image + labels on the image x t_label,
 fitted by least squares over scored images (practice images excluded), with
 95% bootstrap intervals over images. Also reports label agreement with the
 reference masks and the share of 'unsure' answers. Then reruns the paper's
-annotation-time model with the measured times (point estimate and the two
-ends of the intervals). Writes outputs/pilot_summary.json and outputs/pilot_tables.md.
+label-placement experiment with labels corrupted by the measured confusion
+(run_v2_noise.py). The time model is not rerun: the pilot shows images
+instantly, so it measures the cost per label but not the cost per image. Writes outputs/pilot_summary.json and outputs/pilot_tables.md.
 """
 import json, os
 from pathlib import Path
@@ -14,7 +15,6 @@ import pandas as pd
 from common import OUT
 
 PILOT = Path(os.environ.get("PILOT_DIR", OUT / "timing_pilot"))
-HOURS = [0.5, 2, 8]
 NAME = {"dg": "DeepGlobe", "ld": "LoveDA"}
 rng = np.random.default_rng(0)
 
@@ -57,53 +57,48 @@ for ds, d in img.groupby("ds"):
               f"{gaps.median():.2f} | {agree:.1f} | {unsure:.1f} |")
 md.append("")
 
-# ── time model with measured times ─────────────────────────────
-df = pd.DataFrame([json.loads(l) for l in open(OUT / "v2_sampling.jsonl")])
-df["ds"] = np.where(df.exp.str.startswith("DG"), "dg", "ld")
-df = df[(df.ds == "dg") & (df["eval"] == "test") | (df.ds == "ld") & (df["eval"] == "all")]
-conc = df[df.method.str.startswith("conc_ppi")].copy()
-conc["ppi"] = conc.method.str.replace("conc_ppi", "").astype(int)
+# ── placement under the measured label noise (run_v2_noise.py) ──
+# The pilot interface shows each image instantly, so it measures the cost per label but
+# not the cost of finding and loading an image; the time model is therefore not rerun
+# with measured times (its per-image times stay assumed).
+def holm(p):
+    p = np.asarray(p, float); o = np.argsort(p); m = len(p); adj = np.empty(m); run = 0
+    for r, i in enumerate(o):
+        run = max(run, (m - r) * p[i]); adj[i] = min(1, run)
+    return adj
 
 
-def best_spread(ds, tc, ti, hrs):
-    g = conc[conc.ds == ds].groupby(["ppi", "n"]).agg(miou=("miou", "mean"), images=("images", "mean")).reset_index()
-    sec, res = hrs * 3600, {}
-    for ppi, s in g.groupby("ppi"):
-        s = s.sort_values("n")
-        t = s.n.values * tc + s.images.values * ti
-        if sec < t.min() or sec > t.max():
-            continue
-        lt = np.log(t)
-        res[ppi] = (float(np.interp(np.log(sec), lt, s.miou.values)),
-                    float(np.exp(np.interp(np.log(sec), lt, np.log(s.n.values)))),
-                    float(np.exp(np.interp(np.log(sec), lt, np.log(s.images.values)))))
-    if not res:
-        return None
-    best = max(res, key=lambda k: res[k][0]); lo, hi = min(res), max(res)
-    v, P, m = res[best]
-    return dict(best=v, best_lpi=P / m, labels=P, images=m, spread=res[lo][0], conc=res[hi][0],
-                conc_lpi=res[hi][1] / res[hi][2])
+def placement(f, pre):
+    d = pd.DataFrame([json.loads(l) for l in open(OUT / f)])
+    d["ds"] = np.where(d.exp.str.startswith("DG"), "dg", "ld")
+    d = d[(d.ds == "dg") & (d["eval"] == "test") | (d.ds == "ld") & (d["eval"] == "all")]
+    d = d[d.method.str.startswith(pre)].copy()
+    d["ppi"] = d.method.str.replace(pre, "").astype(int)
+    return d
 
 
-md.append("## Time model with measured times\n")
-md.append("| Dataset | times used | hours | best labels/image | labels | images | mIoU | most spread | most concentrated |")
-md.append("|---|---|---|---|---|---|---|---|---|")
-S["time"] = []
-for ds, r in S["datasets"].items():
-    cases = {"measured": (r["t_label"], r["t_image"]),
-             "fast (CI low)": (r["t_label_ci"][0], r["t_image_ci"][0]),
-             "slow (CI high)": (r["t_label_ci"][1], r["t_image_ci"][1])}
-    for name, (tc, ti) in cases.items():
-        tc, ti = max(tc, 0.1), max(ti, 0.0)
-        for hrs in HOURS:
-            o = best_spread(ds, tc, ti, hrs)
-            if o is None:
-                md.append(f"| {NAME[ds]} | {name} | {hrs} | – | – | – | – | – | – |")
-                continue
-            S["time"].append(dict(ds=ds, case=name, tc=tc, ti=ti, hours=hrs, **o))
-            md.append(f"| {NAME[ds]} | {name} ({tc:.1f} s/label, {ti:.0f} s/image) | {hrs} | {o['best_lpi']:.0f} | "
-                      f"{o['labels']:,.0f} | {o['images']:,.0f} | {o['best']:.1f} | {o['spread']:.1f} | "
-                      f"{o['conc']:.1f} ({o['conc_lpi']:.0f}/image) |")
+from scipy import stats
+clean, noisy = placement("v2_sampling.jsonl", "conc_ppi"), placement("v2_noise.jsonl", "noisy_ppi")
+md.append("## Label placement with labels corrupted by the measured confusion (run_v2_noise.py)\n")
+md.append("| Dataset | labels | clean: most spread | noisy: most spread | noisy: most concentrated | spread − concentrated (noisy) | pHolm | noisy plateau (labels/image within 2 points of best) |")
+md.append("|---|---|---|---|---|---|---|---|")
+S["noise"] = {}
+for ds in ["dg", "ld"]:
+    rows, ps = [], []
+    for P in sorted(noisy.n.unique()):
+        d = noisy[(noisy.ds == ds) & (noisy.n == P)]; c = clean[(clean.ds == ds) & (clean.n == P)]
+        hi = d.ppi.max()
+        a_ = d[d.ppi == 1].set_index(["exp", "seed"]).miou; b_ = d[d.ppi == hi].set_index(["exp", "seed"]).miou.loc[a_.index]
+        p_ = stats.ttest_rel(a_, b_).pvalue; ps.append(p_)
+        m = d.groupby("ppi").miou.mean()
+        rows.append(dict(P=int(P), clean_spread=float(c[c.ppi == 1].miou.mean()), noisy_spread=float(a_.mean()),
+                         noisy_conc=float(b_.mean()), conc_ppi=int(hi), diff=float((a_ - b_).mean()), p=float(p_),
+                         noisy_best=float(m.max()), plateau=[int(k) for k in m[m >= m.max() - 2].index]))
+    for r, ph in zip(rows, holm(ps)):
+        r["p_holm"] = float(ph)
+        md.append(f"| {NAME[ds]} | {r['P']:,} | {r['clean_spread']:.1f} | {r['noisy_spread']:.1f} | {r['noisy_conc']:.1f} "
+                  f"({r['conc_ppi']}/image) | {r['diff']:+.1f} | {ph:.2g} | {r['plateau'][0]}–{r['plateau'][-1]} |")
+    S["noise"][ds] = rows
 md.append("")
 
 json.dump(S, open(OUT / "pilot_summary.json", "w"), indent=1)
